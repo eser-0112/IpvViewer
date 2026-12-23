@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Extrai as camadas (ou quadros) de um arquivo .ipv do ibisPaint X.
 
 Uso:  python3 ipv_layers.py arquivo.ipv pasta_de_saida

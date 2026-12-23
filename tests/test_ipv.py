@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Testes com um .ipv sintético (montado aqui, sem arquivos de ninguém).
 
 Rodar:  python3 -m unittest discover -s tests -v   (precisa de PYTHONPATH=src)
@@ -92,6 +93,34 @@ class Testes(unittest.TestCase):
         a = ArquivoIPV(ipv(4, 4, [b1, peq, b1]))
         self.assertEqual([b.tipo for b in a.blocos], ["antigo", "recorte", "atual"])
         self.assertTrue(a.blocos[2].repetido)
+
+    def test_tabela_de_camadas_vira_quadros(self):
+        # pasta 1 = {camada 2 (embaixo), camada 0}; pasta 9 = {camada 8}
+        def reg(tipo, c):
+            return struct.pack(">II", tipo, len(c)) + c + struct.pack(">i", -(len(c) + 8))
+
+        def linha(ident, pai, pasta):
+            c = struct.pack(">iBf", ident, 1, 1.0) + bytes(22) + struct.pack(">i", pai) + bytes(12)
+            return reg(0x03000403 if pasta else 0x03000402, c)
+
+        def imagem(ident, cor):
+            b = bloco((2, 2), (1, 1), 0, 0, (0, 1), png(1, 1, [[cor]]), 1, 1)
+            return reg(0x01000500, bytes(8) + struct.pack(">iIBI", ident, 1, 4, len(b)) + b)
+
+        tabela = (linha(2, 1, False) + linha(0, 1, False) + linha(1, -5, True)
+                  + linha(8, 9, False) + linha(9, -5, True))
+        ajustes = reg(0x01000604, struct.pack(">II", 1, 12))
+        d = (ipv(2, 2, [])[:0] + reg(0x01000100, ipv(2, 2, [])[8:37])
+             + reg(0x01000200, texto("ibisPaint X") + texto("v") + texto("a") + bytes(40))
+             + imagem(2, R) + imagem(8, B) + imagem(0, G)
+             + reg(0x01000600, tabela + ajustes))
+        a = ArquivoIPV(d)
+        self.assertTrue(a.animacao)
+        self.assertEqual(a.fps, 12)
+        self.assertEqual([len(q.partes) for q in a.quadros], [2, 1])
+        cor = lambda q: tuple(a.renderizar(q)[2][8:12])  # pixel de baixo à esquerda
+        self.assertEqual([cor(q) for q in a.quadros], [G, B])  # G fica por cima de R
+        self.assertEqual(ArquivoIPV(d, animacao=False).quadros, [])
 
     def test_lixo(self):
         with self.assertRaises(ErroIPV):

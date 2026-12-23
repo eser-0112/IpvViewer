@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Interface GTK4 + libadwaita do Visualizador IPV."""
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ ROTULO = {
     "recorte": "recorte",
     "pronta": "imagem pronta",
     "vazia": "vazia",
+    "quadro": "quadro",
 }
 
 
@@ -43,6 +45,11 @@ def miniatura(w: int, h: int, rgba: bytes) -> GdkPixbuf.Pixbuf:
     modo = GdkPixbuf.InterpType.NEAREST if esc > 1 else GdkPixbuf.InterpType.BILINEAR
     return pixbuf_de_rgba(w, h, rgba).composite_color_simple(
         dw, dh, modo, 255, 8, 0xFFE3E6EF, 0xFFF7F8FB)
+
+
+def ordem_na_galeria(item) -> int:
+    """Quadros na ordem da animação; o resto na ordem do arquivo."""
+    return item.numero if item.tipo == "quadro" else item.pos
 
 
 def cor(texto: str) -> Gdk.RGBA:
@@ -141,6 +148,14 @@ class PaginaImagem(Adw.NavigationPage):
         proxima.connect("clicked", lambda *_: self.ir(self.indice + 1))
         cab.pack_start(anterior)
         cab.pack_start(proxima)
+        self.cronometro = 0
+        self.tocar = Gtk.ToggleButton(icon_name="media-playback-start-symbolic",
+                                      tooltip_text="Reproduzir a animação (Espaço)",
+                                      visible=self.lista[indice].tipo == "quadro")
+        self.tocar.connect("toggled", self.ao_tocar)
+        cab.pack_end(self.tocar)
+        self.connect("hidden", lambda *_: self.tocar.set_active(False))
+        self.texturas: dict[int, tuple] = {}
         salvar = Gtk.Button(icon_name="document-save-symbolic",
                             tooltip_text="Salvar esta imagem como PNG")
         salvar.connect("clicked", self.ao_salvar)
@@ -189,6 +204,8 @@ class PaginaImagem(Adw.NavigationPage):
             self.ir(self.indice - 1)
         elif tecla == Gdk.KEY_Right:
             self.ir(self.indice + 1)
+        elif tecla == Gdk.KEY_space and self.tocar.get_visible():
+            self.tocar.set_active(not self.tocar.get_active())
         else:
             return False
         return True
@@ -198,16 +215,37 @@ class PaginaImagem(Adw.NavigationPage):
             return
         self.indice = i % len(self.lista)
         item = self.lista[self.indice]
-        w, h, rgba = self.janela.arquivo.renderizar(item)
+        if self.indice in self.texturas:
+            w, h, rgba, tex = self.texturas[self.indice]
+        else:
+            w, h, rgba = self.janela.arquivo.renderizar(item)
+            tex = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8,
+                                        GLib.Bytes.new(rgba), w * 4)
+            # guarda os quadros já montados pra animação não engasgar (até 256 MB)
+            if item.tipo == "quadro" and len(self.texturas) * w * h * 4 < 256 * 1024 ** 2:
+                self.texturas[self.indice] = (w, h, rgba, tex)
         self.rgba = (w, h, rgba)
-        tex = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8,
-                                    GLib.Bytes.new(rgba), w * 4)
         self.area.definir(textura=tex)
         self.set_title(f"{ROTULO[item.tipo].capitalize()} {self.indice + 1} de {len(self.lista)}")
         extra = ""
         if isinstance(item, ipv.Bloco):
             extra = f" · conteúdo {item.tam[0]}×{item.tam[1]} em ({item.x}, {item.y})"
         self.info.set_label(f"{w}×{h}{extra}")
+
+    def ao_tocar(self, botao):
+        if self.cronometro:
+            GLib.source_remove(self.cronometro)
+            self.cronometro = 0
+        ligado = botao.get_active()
+        botao.set_icon_name("media-playback-pause-symbolic" if ligado
+                            else "media-playback-start-symbolic")
+        if ligado:
+            self.cronometro = GLib.timeout_add(
+                round(1000 / self.janela.arquivo.fps), self.avancar)
+
+    def avancar(self):
+        self.ir(self.indice + 1)
+        return GLib.SOURCE_CONTINUE
 
     def ao_zoom(self, botao, valor):
         if botao.get_active():
@@ -260,6 +298,7 @@ class Janela(Adw.ApplicationWindow):
         cab.pack_start(self.botao_ficha)
         menu = Gio.Menu()
         menu.append("Salvar todas as imagens visíveis…", "app.salvar_todas")
+        menu.append("Trocar entre animação e desenho", "app.trocar_tipo")
         menu.append("Sobre", "app.sobre")
         cab.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                     primary=True))
@@ -281,7 +320,7 @@ class Janela(Adw.ApplicationWindow):
                                  margin_bottom=12, margin_start=12, margin_end=12,
                                  valign=Gtk.Align.START, activate_on_single_click=True)
         self.caixa.set_filter_func(self.passa_no_filtro)
-        self.caixa.set_sort_func(lambda a, b: a.item.pos - b.item.pos)
+        self.caixa.set_sort_func(lambda a, b: ordem_na_galeria(a.item) - ordem_na_galeria(b.item))
         self.caixa.connect("child-activated", self.ao_ativar)
         rolagem = Gtk.ScrolledWindow(child=self.caixa, vexpand=True, hexpand=True)
 
@@ -344,7 +383,14 @@ class Janela(Adw.ApplicationWindow):
         self.carregar(arquivo.get_path())
         return True
 
-    def carregar(self, caminho: str):
+    def trocar_tipo(self):
+        if self.arquivo is None:
+            self.aviso("Abra um arquivo primeiro.")
+            return
+        self.carregar(self.caminho, not self.arquivo.animacao)
+
+    def carregar(self, caminho: str, animacao: bool | None = None):
+        self.caminho = caminho
         self._token += 1
         token = self._token
         self.arquivo = None
@@ -356,17 +402,19 @@ class Janela(Adw.ApplicationWindow):
         self.contagem.set_label("lendo…")
         self.pilha.set_visible_child_name("conteudo")
         self.nav.pop_to_tag("lista")
-        threading.Thread(target=self._trabalho, args=(caminho, token), daemon=True).start()
+        threading.Thread(target=self._trabalho, args=(caminho, token, animacao), daemon=True).start()
 
-    def _trabalho(self, caminho: str, token: int):
+    def _trabalho(self, caminho: str, token: int, animacao: bool | None):
         try:
-            arq = ipv.ArquivoIPV.abrir(caminho)
+            arq = ipv.ArquivoIPV.abrir(caminho, animacao)
         except (OSError, ipv.ErroIPV) as e:
             GLib.idle_add(self._erro, token, str(e))
             return
         GLib.idle_add(self._mostrar_ficha, token, arq)
         # camadas atuais e imagens prontas primeiro; o resto em ordem de arquivo
-        ordem = sorted(arq.itens, key=lambda i: (i.tipo not in ("atual", "pronta"), i.pos))
+        ordem = sorted(arq.itens, key=lambda i: (
+            i.tipo not in (("quadro",) if arq.animacao else ("atual",)),
+            i.tipo != "pronta", getattr(i, "numero", i.pos)))
         for n, item in enumerate(ordem, 1):
             if token != self._token:
                 return
@@ -418,7 +466,8 @@ class Janela(Adw.ApplicationWindow):
         self.botoes_filtro["atual"].set_label("Quadros" if anim else "Camadas atuais")
         self.botoes_filtro["antigo"].set_visible(not anim)
         self.nota.set_label(
-            "Cada quadro é uma imagem do tamanho do canvas, na ordem do arquivo."
+            f"Cada quadro é uma pasta ou camada do nível de cima, da primeira à última "
+            f"({arq.fps} quadros por segundo). Abra um e aperte Espaço pra reproduzir."
             if anim else
             "“Camadas atuais” é o último grupo de camadas salvo no arquivo. "
             "Os recortes e estados antigos são o histórico de desfazer do app.")
@@ -429,7 +478,7 @@ class Janela(Adw.ApplicationWindow):
         atuais = sum(1 for i in a.blocos if i.tipo == "atual")
         antigos = sum(1 for i in a.blocos if i.tipo == "antigo")
         if a.animacao:
-            return f"{atuais} quadros ({a.imagens_inteiras_distintas} imagens inteiras diferentes)"
+            return f"{len(a.quadros)} quadros ({atuais} camadas)"
         return f"{atuais} atuais, {antigos} estados antigos"
 
     def _novo_cartao(self, token, item, mini, w, h, n, total):
@@ -458,9 +507,13 @@ class Janela(Adw.ApplicationWindow):
     # ----------------------------------------------------------------- filtros
     def passa_no_filtro(self, filho) -> bool:
         item = filho.item
+        # quadros iguais fazem parte da animação: nunca são escondidos
         if self.repetidas.get_active() and item.repetido:
             return False
-        return self.filtro == "todas" or item.tipo == self.filtro
+        alvo = self.filtro
+        if alvo == "atual" and self.arquivo is not None and self.arquivo.animacao:
+            alvo = "quadro"
+        return alvo == "todas" or item.tipo == alvo
 
     def ao_filtro(self, botao, chave):
         if botao.get_active():
@@ -469,7 +522,7 @@ class Janela(Adw.ApplicationWindow):
             self.atualizar_contagem()
 
     def itens_visiveis(self):
-        return [c.item for c in sorted(self.cartoes, key=lambda c: c.item.pos)
+        return [c.item for c in sorted(self.cartoes, key=lambda c: ordem_na_galeria(c.item))
                 if self.passa_no_filtro(c)]
 
     def atualizar_contagem(self):
@@ -529,6 +582,7 @@ class Aplicacao(Adw.Application):
         Adw.Application.do_startup(self)
         for nome, funcao, atalho in (("abrir", self.acao_abrir, "<Primary>o"),
                                      ("salvar_todas", lambda *_: self.janela.salvar_todas(), None),
+                                     ("trocar_tipo", lambda *_: self.janela.trocar_tipo(), None),
                                      ("sobre", self.acao_sobre, None),
                                      ("sair", lambda *_: self.quit(), "<Primary>q")):
             a = Gio.SimpleAction.new(nome, None)
@@ -577,7 +631,7 @@ class Aplicacao(Adw.Application):
             comments="Abre projetos do ibisPaint X (.ipv) e mostra as camadas ou os quadros "
                      "da animação.\n\nO formato foi decifrado por engenharia reversa, "
                      "então pode haver arquivos que ainda não funcionam.",
-            license_type=Gtk.License.MIT_X11)
+            license_type=Gtk.License.AGPL_3_0_ONLY)
         sobre.present(self._janela())
 
 
