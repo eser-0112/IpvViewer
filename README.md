@@ -4,7 +4,9 @@ Abre projetos `.ipv` do ibisPaint X e mostra as camadas (ou os quadros, se for a
 App nativo GTK4 + libadwaita, pronto pra virar Flatpak.
 
 O formato foi decifrado por engenharia reversa: veja `docs/FORMATO.md`.
-**Ainda não lê:** nome das camadas, opacidade, camada oculta. A ordem das camadas sai certa na prática (a ordem em que ficam salvas no arquivo), mas não sei se isso vale pra todo arquivo.
+**Animação:** cada pasta (ou camada solta) do nível de cima é um quadro. Abra um quadro e aperte Espaço pra reproduzir. Se o tipo for reconhecido errado, use "Trocar entre animação e desenho" no menu.
+
+**Ainda não lê:** nome das camadas, modo de mistura e recorte (clipping). Opacidade e camada oculta são lidas da tabela de camadas, mas ainda não foram testadas com um arquivo que use isso.
 
 ## 1. Rodar direto da pasta (mais fácil, teste primeiro)
 
@@ -57,4 +59,5 @@ python3 -m unittest discover -s tests -v
 
 ## Licença
 
-MIT
+[GNU AGPL-3.0](LICENSE) (`AGPL-3.0-only`). Quem distribuir o programa, modificado ou não, ou
+oferecer uma versão modificada pela rede, precisa entregar o código-fonte sob a mesma licença.

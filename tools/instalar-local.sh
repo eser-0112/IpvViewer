@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
 # Instala o app só pro seu usuário (sem Flatpak, sem sudo) e põe no menu de aplicativos.
 # Uso:  sh tools/instalar-local.sh            (instala)
 #       sh tools/instalar-local.sh remover    (desinstala)

@@ -2,7 +2,7 @@
 
 Este documento conta **como o arquivo `.ipv` do ibisPaint X é organizado por dentro** e **como eu consegui descobrir isso** sem ter nenhuma documentação oficial. Foi escrito para quem nunca mexeu com "engenharia reversa": os termos difíceis são explicados no caminho e há um glossário no final.
 
-> **Aviso importante.** Isto é engenharia reversa, não documentação oficial. Tudo aqui vem da análise de **4 arquivos** (duas versões do app: 13.1.19 e 14.1.2, os dois feitos num Samsung SM-A256E). O que está marcado como **confirmado** foi testado e bate com os arquivos. O que está marcado como **palpite** pode estar errado. Outras versões do app ou outros aparelhos podem ter diferenças.
+> **Aviso importante.** Isto é engenharia reversa, não documentação oficial. Tudo aqui vem da análise de **5 arquivos** (duas versões do app: 13.1.19 e 14.1.2, os dois feitos num Samsung SM-A256E). O que está marcado como **confirmado** foi testado e bate com os arquivos. O que está marcado como **palpite** pode estar errado. Outras versões do app ou outros aparelhos podem ter diferenças.
 
 ---
 
@@ -12,7 +12,8 @@ Este documento conta **como o arquivo `.ipv` do ibisPaint X é organizado por de
 - Dentro dele há **imagens PNG**, mas elas **não são imagens normais**. Cada PNG é uma "caixa" com os pixels pintados de uma camada, **empilhados um atrás do outro, de cabeça pra baixo**. Se você abrir esse PNG direto, parece um rabisco sem sentido.
 - Junto de cada PNG existe uma **lista de números** do tipo "pula 4, pinta 5, pula 8, pinta 10...". Essa lista diz **onde** cada pixel da caixa devia ficar na camada.
 - Com a lista + o PNG de cabeça pra baixo, dá pra **remontar a camada exatamente como ela era** (testei: diferença de zero pixels).
-- Um byte do cabeçalho diz se o arquivo é **animação** ou **desenho normal**.
+- O arquivo inteiro é uma **fila de registros**, e no último deles fica a **tabela de camadas** (seção 11).
+- Um byte do cabeçalho costuma dizer se é **animação**, mas **ele erra**: o que resolve é também procurar os ajustes de animação (seção 11).
 
 ---
 
@@ -54,7 +55,7 @@ De forma simplificada, o arquivo é assim, de cima pra baixo:
 | em seguida | 3 textos | `ibisPaint X`, a versão (`ver.14.1.2`) e o aparelho (`samsung SM-A256E`) |
 | depois do aparelho | 11 bytes `00`, um `01` e **o byte de modo** | **1 = animação, 0 = desenho** |
 
-Sobre o byte de modo: nos meus arquivos, o de animação tem `1` e os dois desenhos têm `0`. Com tão poucos exemplos, isso é **muito provável, mas não 100% garantido**.
+Sobre o byte de modo: nos primeiros arquivos, o de animação tinha `1` e os dois desenhos `0`. Depois apareceu uma **animação com `0`**, então esse byte sozinho não serve (veja 11.4).
 
 ---
 
@@ -147,7 +148,7 @@ O desenho grande que analisei tinha **152 blocos `RPNG`**, mas só **7 camadas**
 - **Estados antigos**: blocos do tamanho da tela inteira que aparecem antes, no meio do histórico.
 - **Recortes**: blocos menores, que parecem ser o **histórico de desfazer** do app (pedaços de camada guardados antes de cada alteração).
 
-Não achei a **tabela de camadas** (nome, ordem de empilhamento, opacidade, se está escondida). Por isso a regra "camadas atuais" é um palpite que funcionou, e **a ordem real de empilhamento ainda é desconhecida**.
+Na época não achei a **tabela de camadas** (nome, ordem de empilhamento, opacidade, se está escondida); ela apareceu depois, veja a seção 11. Por isso a regra "camadas atuais" é um palpite que funcionou, e **a ordem real de empilhamento ainda é desconhecida**.
 
 ### Animação
 
@@ -192,7 +193,7 @@ No app 14.1.2 o registro dos pontos é diferente, e eu não decifrei.
 
 ---
 
-## 8. O que eu ainda não sei
+## 8. O que eu ainda não sabia (antes da seção 11)
 
 - A **tabela de camadas**: nomes, ordem de empilhamento, opacidade, modo de mistura, camada escondida.
 - Como os **traços** se ligam a cor, espessura, pincel e camada (necessário para refazer a animação do desenho).
@@ -340,3 +341,80 @@ if __name__ == "__main__":
 - **Caixa (bounding box)**: o menor retângulo que contém tudo o que foi pintado.
 - **Engenharia reversa**: descobrir como algo funciona olhando só o resultado.
 - **Gabarito**: um resultado que já se sabe estar certo, para comparar com o seu.
+
+---
+
+## 11. Registros, tabela de camadas e quadros
+
+Descoberto depois, com uma animação de 640 x 640 (app 13.1.19, salva por último na 14.0.1) que era aberta como desenho. Os 5174 registros dela cobrem o arquivo do primeiro ao último byte.
+
+### 11.1 O arquivo é uma fila de registros
+
+| Parte | Tamanho | O que é |
+|---|---|---|
+| tipo | 4 bytes | ex.: `01 00 05 00` |
+| tamanho | 4 bytes | tamanho do conteúdo (`n`) |
+| conteúdo | `n` bytes | |
+| fecho | 4 bytes | o número negativo `-(n + 8)` (confere e permite andar de trás pra frente) |
+
+O "começo sempre igual" da seção 3.1 é só o tipo e o tamanho do primeiro registro. Há registros dentro de registros.
+
+| Tipo | O que parece ser |
+|---|---|
+| `01000100` | cabeçalho do projeto |
+| `01000200` | uma sessão de edição (app, versão, aparelho) |
+| `01000500` | **imagem salva de uma camada**: tempo (8), **id da camada** (4), mais 9 bytes e o bloco `RPNG` |
+| `01000600` | **fecho do projeto**: nome, tabela de camadas e ajustes |
+| `02xxxxxx`, `03xxxxxx` | traços e operações (não decifrados) |
+
+### 11.2 A tabela de camadas (dentro do `01000600`)
+
+Uma entrada por camada ou pasta, **de baixo pra cima**. O tipo é `03000402` (camada) ou `03000403` (pasta), com 47 bytes:
+
+| Posição | O que é | Estado |
+|---|---|---|
+| 0 | id | confirmado |
+| 4 | 1 byte, parece ser "visível" | palpite (sempre 1) |
+| 5 | opacidade (decimal de 4 bytes) | palpite (sempre 1.0 nas camadas) |
+| 31 | id da pasta onde a camada está (se não for um id da tabela, está no nível de cima) | confirmado |
+
+A imagem atual de uma camada é o **último** `01000500` com o id dela. Juntando o quadro 1 segundo a tabela, o resultado bate com a imagem pronta do arquivo (diferença de no máximo 1 nível de cor por canal).
+
+### 11.3 Quadros da animação
+
+Cada **pasta ou camada solta do nível de cima é um quadro**, e o primeiro da tabela (o de baixo) é o primeiro quadro. No arquivo analisado: 26 camadas, 20 quadros (6 pastas com contorno + cor e 14 com um rascunho).
+
+### 11.4 Como saber se é animação
+
+No fim do `01000600` há um registro `01000604` com os ajustes de animação: o segundo número é a velocidade (**12** quadros por segundo), seguido do que parece ser a pele de cebola (50%, vermelho e verde). O programa considera animação se esse registro existe **ou** se o byte de modo é 1.
+
+**Ainda falta testar** se um desenho comum nunca tem esse registro. Por isso o visualizador tem a opção "Trocar entre animação e desenho".
+
+Continuam desconhecidos: nomes das camadas, modo de mistura, recorte (clipping) e os traços.
+
+---
+
+## 12. Histórico, datas e o que falta para gravar
+
+Olhando o mesmo arquivo de animação (5174 registros).
+
+### 12.1 A imagem salva por dentro
+
+O conteúdo de um `01000500` é: tempo (8 bytes, decimal, segundos desde 1970), id da camada (4), o número 1 (4), um byte `04`, o tamanho do bloco (4) e o bloco `RPNG`. Há 28 registros desses, 26 com imagem; dois têm id `-1` e não sei para que servem.
+
+### 12.2 Onde está o volume
+
+| Tipo | Quantos | Bytes | Observação |
+|---|---|---|---|
+| `02000300` | 1199 | 4,6 MB | é a maior parte do arquivo; não decifrado |
+| `01000500` | 28 | 1,3 MB | imagens salvas das camadas |
+| `02000400` | 108 | 154 KB | contém os outros 108 blocos `RPNG` (**palpite:** histórico de desfazer) |
+| `02000100` | 3086 | 160 KB | o tipo mais frequente; não decifrado |
+
+### 12.3 "Voltar no tempo"
+
+Neste arquivo, as 28 imagens salvas têm datas **dentro do mesmo segundo**: foram gravadas juntas. Então não dá para voltar a uma versão antiga da arte só escolhendo uma imagem salva mais velha. Para isso seria preciso decifrar os registros `02` e `03` e redesenhar os traços com o mesmo pincel do ibisPaint. Outros arquivos podem ter imagens de datas diferentes; não testei.
+
+### 12.4 Gravar um `.ipv`
+
+**Nunca foi testado.** Cada registro repete o tamanho no fecho, então trocar a imagem de uma camada exige regravar os dois. Não se sabe se o ibisPaint confere o histórico contra as imagens. Para descobrir, ajudam arquivos mínimos feitos no app: uma camada em branco, um único risco e duas camadas.

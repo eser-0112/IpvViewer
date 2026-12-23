@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Ponto de entrada: funciona instalado (Flatpak) e direto da pasta do projeto."""
 import os
 import sys

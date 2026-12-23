@@ -22,6 +22,7 @@ modules:
       - cp -r src/ipv_viewer /app/share/ipv-viewer/
       - find /app/share/ipv-viewer -name __pycache__ -type d -prune -exec rm -rf {} +
       - install -Dm755 bin/ipv-viewer /app/bin/ipv-viewer
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.eser_0112.IpvViewer
       - install -Dm644 data/io.github.eser_0112.IpvViewer.desktop -t /app/share/applications
       - install -Dm644 data/io.github.eser_0112.IpvViewer.metainfo.xml -t /app/share/metainfo
       - install -Dm644 data/io.github.eser_0112.IpvViewer.svg -t /app/share/icons/hicolor/scalable/apps

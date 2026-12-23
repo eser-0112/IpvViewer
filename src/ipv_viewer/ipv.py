@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Leitor de arquivos .ipv do ibisPaint X.
 
 O formato não é documentado: tudo aqui vem de engenharia reversa (veja
@@ -7,8 +8,10 @@ cai para o Pillow.
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import io
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -85,6 +88,29 @@ class Bloco:
 
 
 @dataclass
+class Camada:
+    """Uma linha da tabela de camadas (no fim do arquivo)."""
+
+    id: int
+    visivel: bool      # palpite: nos arquivos vistos era sempre 1
+    opacidade: float
+    pai: int           # id da pasta onde está (outro valor = nível de cima)
+    pasta: bool
+
+
+@dataclass
+class Quadro:
+    """Um quadro de animação: uma pasta (ou camada solta) do nível de cima."""
+
+    pos: int
+    numero: int
+    partes: list  # [(Bloco, opacidade)], de baixo pra cima
+    tamanho: tuple[int, int]
+    tipo: str = "quadro"
+    repetido: bool = False
+
+
+@dataclass
 class ImagemPronta:
     """Um PNG comum guardado no arquivo (imagem final, miniaturas...)."""
 
@@ -96,7 +122,7 @@ class ImagemPronta:
     repetido: bool = False
 
 
-Item = Bloco | ImagemPronta
+Item = Bloco | ImagemPronta | Quadro
 
 
 # ------------------------------------------------------------ leitura do .ipv
@@ -122,8 +148,6 @@ def _ler_cabecalho(d: bytes) -> Cabecalho:
         modo = d[pos + 12] == 1
     achado = None
     resto = d[-160:].decode("latin-1")
-    import re
-
     m = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", resto)
     if m:
         achado = m.group(0)
@@ -160,6 +184,50 @@ def _achar_blocos(d: bytes) -> list[Bloco]:
             continue
         blocos.append(Bloco(a, (lw, lh), (bw, bh), x, y, trechos, png))
     return blocos
+
+
+# O arquivo é uma fila de registros: tipo (4), tamanho (4), conteúdo e
+# -(tamanho + 8), que serve de conferência e permite andar de trás pra frente.
+def _registro(d: bytes, p: int):
+    """(tipo, início do conteúdo, tamanho, próxima posição) ou None."""
+    if p + 12 > len(d):
+        return None
+    tipo, n = struct.unpack(">II", d[p:p + 8])
+    if p + 12 + n > len(d) or struct.unpack(">i", d[p + 8 + n:p + 12 + n])[0] != -(n + 8):
+        return None
+    return tipo, p + 8, n, p + 12 + n
+
+
+def _ler_registros(d: bytes):
+    """(camadas, {id: (início, fim) da última imagem salva}, fps ou None)."""
+    imagens, final, p = {}, None, 0
+    while (r := _registro(d, p)) is not None:
+        tipo, ini, n, p = r
+        if tipo == 0x01000500 and n >= 12:
+            imagens[struct.unpack(">i", d[ini + 8:ini + 12])[0]] = (ini, ini + n)
+        elif tipo == 0x01000600:
+            final = d[ini:ini + n]
+    camadas, fps = [], None
+    if final is None:
+        return camadas, imagens, fps
+    a = 0
+    while (a := final.find(b"\x03\x00\x04", a)) >= 0:
+        r = _registro(final, a)
+        if r is None or r[2] < 47 or final[a + 3] not in (2, 3):
+            a += 1
+            continue
+        c = final[r[1]:r[1] + r[2]]
+        ident, visivel, opacidade = struct.unpack(">iBf", c[:9])
+        pai = struct.unpack(">i", c[31:35])[0]
+        camadas.append(Camada(ident, visivel != 0, min(max(opacidade, 0.0), 1.0),
+                              pai, final[a + 3] == 3))
+        a = r[3]
+    # ajustes de animação (quadros por segundo, pele de cebola...)
+    a = final.find(b"\x01\x00\x06\x04")
+    if a >= 0 and (r := _registro(final, a)) is not None and r[2] >= 8:
+        fps = struct.unpack(">I", final[r[1] + 4:r[1] + 8])[0]
+        fps = fps if 1 <= fps <= 120 else 12
+    return camadas, imagens, fps
 
 
 def _fim_do_png(d: bytes, p: int) -> int:
@@ -205,14 +273,23 @@ def _chave(item: Item) -> bytes:
 class ArquivoIPV:
     """Um arquivo .ipv aberto, com as imagens já separadas por tipo."""
 
-    def __init__(self, dados: bytes, nome: str = ""):
+    def __init__(self, dados: bytes, nome: str = "", animacao: bool | None = None):
+        """animacao: força o tipo (None = descobrir pelo arquivo)."""
         self.dados = dados
         self.nome = nome
         self.cabecalho = _ler_cabecalho(dados)
         c = self.cabecalho
         self.blocos = _achar_blocos(dados)
         soltos = _achar_pngs_soltos(dados, {self._pos_png(b) for b in self.blocos})
+        self.camadas, self._imagens, fps = _ler_registros(dados)
+        self.fps = fps or 12
         self._classificar(soltos)
+        # o byte do cabeçalho sozinho erra: há animação marcada com 0, mas que
+        # tem o registro de ajustes de animação no fim
+        if animacao is None:
+            animacao = True if fps is not None else c.modo_animacao
+        self.animacao = animacao
+        self.quadros = self._montar_quadros() if animacao is not False else []
         self.itens: list[Item] = sorted([*self.blocos, *soltos], key=lambda i: i.pos)
         vistos = set()
         for i in self.itens:
@@ -226,8 +303,12 @@ class ArquivoIPV:
             or (isinstance(i, ImagemPronta) and (i.largura, i.altura) == (c.largura, c.altura))
         }
         self.imagens_inteiras_distintas = len(inteiros)
-        self.animacao = (c.modo_animacao if c.modo_animacao is not None
-                         else len(inteiros) >= 3)
+        if self.animacao is None:
+            self.animacao = len(inteiros) >= 3
+            self.quadros = self._montar_quadros() if self.animacao else []
+        if not self.animacao:
+            self.quadros = []
+        self.itens.extend(self.quadros)
         self._pontos = None
 
     @staticmethod
@@ -235,9 +316,9 @@ class ArquivoIPV:
         return b.pos + 49 + 8 + 2 * len(b.trechos) + 4
 
     @classmethod
-    def abrir(cls, caminho: str) -> "ArquivoIPV":
+    def abrir(cls, caminho: str, animacao: bool | None = None) -> "ArquivoIPV":
         with open(caminho, "rb") as f:
-            return cls(f.read(), caminho.replace("\\", "/").rsplit("/", 1)[-1])
+            return cls(f.read(), caminho.replace("\\", "/").rsplit("/", 1)[-1], animacao)
 
     def _classificar(self, soltos):
         c = self.cabecalho
@@ -246,13 +327,54 @@ class ArquivoIPV:
         k = len(self.blocos) - 1
         while k >= 0 and self.blocos[k].camada == tela:
             k -= 1
+        ultimos = self._blocos_por_camada()
+        atuais = {b.pos for b in ultimos.values()}
         for i, b in enumerate(self.blocos):
             if b.opacos == 0:
                 b.tipo = "vazia"
             elif b.camada == tela:
-                b.tipo = "atual" if i > k else "antigo"
+                atual = b.pos in atuais if atuais else i > k
+                b.tipo = "atual" if atual else "antigo"
             else:
                 b.tipo = "recorte"
+
+    def _blocos_por_camada(self) -> dict[int, Bloco]:
+        """{id da camada: bloco da última imagem salva}, segundo a tabela."""
+        tela = (self.cabecalho.largura, self.cabecalho.altura)
+        por_pos = sorted((b.pos, b) for b in self.blocos if b.camada == tela)
+        posicoes = [p for p, _ in por_pos]
+        saida = {}
+        for camada in self.camadas:
+            faixa = self._imagens.get(camada.id)
+            if camada.pasta or faixa is None:
+                continue
+            k = bisect.bisect_left(posicoes, faixa[0])
+            if k < len(posicoes) and posicoes[k] < faixa[1]:
+                saida[camada.id] = por_pos[k][1]
+        return saida
+
+    def _montar_quadros(self) -> list[Quadro]:
+        tela = (self.cabecalho.largura, self.cabecalho.altura)
+        blocos = self._blocos_por_camada()
+        if not blocos:  # sem tabela: cada imagem atual é um quadro
+            return [Quadro(b.pos, n, [(b, 1.0)], tela) for n, b in enumerate(
+                (b for b in self.blocos if b.tipo == "atual"), 1)]
+        por_id = {c.id: c for c in self.camadas}
+        quadros: dict[int, list] = {}
+        for camada in self.camadas:  # a tabela vai de baixo (1º quadro) pra cima
+            if camada.id < 0:
+                continue
+            topo, visivel, opacidade, vistos = camada, camada.visivel, camada.opacidade, set()
+            while topo.pai in por_id and topo.pai not in vistos:
+                vistos.add(topo.pai)
+                topo = por_id[topo.pai]
+                visivel = visivel and topo.visivel
+                opacidade *= topo.opacidade
+            partes = quadros.setdefault(topo.id, [])
+            if visivel and camada.id in blocos:
+                partes.append((blocos[camada.id], opacidade))
+        return [Quadro(min((b.pos for b, _ in partes), default=0), n, partes, tela)
+                for n, partes in enumerate(quadros.values(), 1)]
 
     # -- informações extras
     def pontos_de_caneta(self):
@@ -280,9 +402,33 @@ class ArquivoIPV:
         """Devolve (largura, altura, bytes RGBA) da imagem do item."""
         if isinstance(item, ImagemPronta):
             return decodificar_png(item.png)
+        if isinstance(item, Quadro):
+            return _montar_quadro(item)
         if tela_inteira is None:
             tela_inteira = item.tipo in ("atual", "antigo")
         return _montar_camada(item, tela_inteira)
+
+
+def _montar_quadro(q: Quadro):
+    w, h = q.tamanho
+    saida = bytearray(w * h * 4)
+    for bloco, opacidade in q.partes:
+        px = _montar_camada(bloco, True)[2]
+        forca = round(opacidade * 255)
+        alfa = px[3::4]
+        # anda só onde a camada tem tinta (o resto é transparente)
+        for m in re.finditer(rb"[^\x00]+", alfa):
+            for i in range(m.start() * 4, m.end() * 4, 4):
+                sa = (px[i + 3] * forca + 127) // 255
+                if sa == 255:
+                    saida[i:i + 4] = px[i:i + 4]
+                elif sa:
+                    da = (saida[i + 3] * (255 - sa) + 127) // 255
+                    oa = sa + da
+                    for k in range(3):
+                        saida[i + k] = (px[i + k] * sa + saida[i + k] * da + oa // 2) // oa
+                    saida[i + 3] = oa
+    return w, h, bytes(saida)
 
 
 def _montar_camada(b: Bloco, tela_inteira: bool):

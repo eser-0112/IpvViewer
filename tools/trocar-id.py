@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Troca o ID do app (ex.: io.github.eser_0112.IpvViewer) em todos os arquivos e nomes.
 
 Uso:  python3 tools/trocar-id.py io.github.eser_0112.IpvViewer
