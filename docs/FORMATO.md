@@ -434,4 +434,28 @@ Vinte projetos diferentes (16 desenhos e 4 animações), comparando a imagem mon
 - O número na posição **17** vale `0x80000000` quando não há nada. O valor `-4` apareceu em imagens importadas (conferi visualmente em duas; para o resto é **palpite**). Em animações há valores positivos que parecem ser o id de outra camada (significado desconhecido).
 - A entrada com id `-1`, opacidade 0,5 e sem pasta não é uma camada de verdade.
 
-Nenhum desses arquivos tinha modo de mistura diferente do normal ou recorte visível, então esses campos, os nomes das camadas, o bloqueio de transparência e as camadas vetoriais continuam desconhecidos.
+Nenhum desses arquivos tinha modo de mistura diferente do normal ou recorte visível. Isso ficou para a seção 14.
+
+## 14. Nome, recorte, bloqueio e mistura
+
+Dois arquivos feitos de propósito (100×100, com uma coisa diferente por camada) resolveram vários campos.
+
+Entrada de camada (tipo `0x03000402`), posições em bytes, `N` = tamanho do nome:
+
+| posição | tipo | o que é |
+|---|---|---|
+| 0 | i32 | id da camada |
+| 4 | u8 | marcas: bit 0 visível, bit 1 **recorte**, bit 3 bloqueio de transparência (**provável**), bit 5 camada vetorial (texto é vetor) |
+| 5 | f32 | opacidade |
+| 9 | i32 | modo de mistura: 0 normal, 2 Multiplicar (**provável**, uma amostra só) |
+| 21 | u16 | N |
+| 23 | N bytes | nome em UTF-8 (vazio se nunca foi renomeada) |
+| 31 + N | i32 | id da pasta (`-5` = nível de cima) |
+
+Ou seja, a entrada tem `47 + N` bytes, e a pasta **não** fica numa posição fixa: ler sempre na 31 quebrava em camada renomeada.
+
+Falta conhecer os outros modos de mistura.
+
+### Gravação (experimental)
+
+O editor em Zig grava um `.ipv` só com o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). O histórico de desenho fica de fora. **Ainda não foi confirmado no ibisPaint** se ele abre um arquivo assim.

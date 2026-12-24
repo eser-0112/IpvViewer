@@ -96,6 +96,7 @@ class Camada:
     opacidade: float
     pai: int           # id da pasta onde está (outro valor = nível de cima)
     pasta: bool
+    nome: str = ""     # vazio = o usuário não renomeou
 
 
 @dataclass
@@ -218,9 +219,15 @@ def _ler_registros(d: bytes):
             continue
         c = final[r[1]:r[1] + r[2]]
         ident, visivel, opacidade = struct.unpack(">iBf", c[:9])
-        pai = struct.unpack(">i", c[31:35])[0]
+        # o nome vem no meio da entrada: o que está depois anda junto com ele
+        n = struct.unpack(">H", c[21:23])[0]
+        if len(c) < 47 + n:
+            a += 1
+            continue
+        nome = c[23:23 + n].decode("utf-8", "replace")
+        pai = struct.unpack(">i", c[31 + n:35 + n])[0]
         camadas.append(Camada(ident, visivel & 1 != 0, min(max(opacidade, 0.0), 1.0),
-                              pai, final[a + 3] == 3))
+                              pai, final[a + 3] == 3, nome))
         a = r[3]
     # ajustes de animação (quadros por segundo, pele de cebola...)
     a = final.find(b"\x01\x00\x06\x04")
