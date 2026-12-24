@@ -2,7 +2,7 @@
 
 Este documento conta **como o arquivo `.ipv` do ibisPaint X é organizado por dentro** e **como eu consegui descobrir isso** sem ter nenhuma documentação oficial. Foi escrito para quem nunca mexeu com "engenharia reversa": os termos difíceis são explicados no caminho e há um glossário no final.
 
-> **Aviso importante.** Isto é engenharia reversa, não documentação oficial. Tudo aqui vem da análise de **5 arquivos** (duas versões do app: 13.1.19 e 14.1.2, os dois feitos num Samsung SM-A256E). O que está marcado como **confirmado** foi testado e bate com os arquivos. O que está marcado como **palpite** pode estar errado. Outras versões do app ou outros aparelhos podem ter diferenças.
+> **Aviso importante.** Isto é engenharia reversa, não documentação oficial. As seções 1 a 12 vêm da análise de **5 arquivos** (duas versões do app: 13.1.19 e 14.1.2, os dois feitos num Samsung SM-A256E); a seção 13 confere o resultado em mais 20 arquivos. O que está marcado como **confirmado** foi testado e bate com os arquivos. O que está marcado como **palpite** pode estar errado. Outras versões do app ou outros aparelhos podem ter diferenças.
 
 ---
 
@@ -374,8 +374,8 @@ Uma entrada por camada ou pasta, **de baixo pra cima**. O tipo é `03000402` (ca
 | Posição | O que é | Estado |
 |---|---|---|
 | 0 | id | confirmado |
-| 4 | 1 byte, parece ser "visível" | palpite (sempre 1) |
-| 5 | opacidade (decimal de 4 bytes) | palpite (sempre 1.0 nas camadas) |
+| 4 | 1 byte de marcas: bit 0 = visível (veja a seção 13) | confirmado |
+| 5 | opacidade (decimal de 4 bytes) | confirmado |
 | 31 | id da pasta onde a camada está (se não for um id da tabela, está no nível de cima) | confirmado |
 
 A imagem atual de uma camada é o **último** `01000500` com o id dela. Juntando o quadro 1 segundo a tabela, o resultado bate com a imagem pronta do arquivo (diferença de no máximo 1 nível de cor por canal).
@@ -388,7 +388,7 @@ Cada **pasta ou camada solta do nível de cima é um quadro**, e o primeiro da t
 
 No fim do `01000600` há um registro `01000604` com os ajustes de animação: o segundo número é a velocidade (**12** quadros por segundo), seguido do que parece ser a pele de cebola (50%, vermelho e verde). O programa considera animação se esse registro existe **ou** se o byte de modo é 1.
 
-**Ainda falta testar** se um desenho comum nunca tem esse registro. Por isso o visualizador tem a opção "Trocar entre animação e desenho".
+Nos arquivos da seção 13, a regra acertou todos (4 animações e 16 desenhos; nenhum desenho tinha o registro). O visualizador mantém a opção "Trocar entre animação e desenho" para casos diferentes.
 
 Continuam desconhecidos: nomes das camadas, modo de mistura, recorte (clipping) e os traços.
 
@@ -418,3 +418,20 @@ Neste arquivo, as 28 imagens salvas têm datas **dentro do mesmo segundo**: fora
 ### 12.4 Gravar um `.ipv`
 
 **Nunca foi testado.** Cada registro repete o tamanho no fecho, então trocar a imagem de uma camada exige regravar os dois. Não se sabe se o ibisPaint confere o histórico contra as imagens. Para descobrir, ajudam arquivos mínimos feitos no app: uma camada em branco, um único risco e duas camadas.
+
+---
+
+## 13. Conferência com mais 20 arquivos
+
+Vinte projetos diferentes (16 desenhos e 4 animações), comparando a imagem montada pelo programa com a imagem pronta que o próprio arquivo guarda.
+
+- A leitura dos registros chega até o fim nos 20.
+- Os 16 desenhos batem com a imagem pronta (diferença de no máximo 4 níveis de cor por canal), e o mesmo vale para o quadro 1 das 4 animações.
+- **O byte 4 da tabela é um conjunto de marcas**, não um sim/não. Vi os valores `0`, `1`, `32` e `33`:
+  - bit 0 (`0x01`): camada ou pasta **visível**. Pasta escondida esconde o que está dentro, e a opacidade da pasta também passa para dentro.
+  - bit 5 (`0x20`): **camada de texto** (todas as que conferi com esse bit eram texto).
+  - Antes, qualquer valor diferente de zero contava como visível, e um texto escondido (`32`) aparecia na tela.
+- O número na posição **17** vale `0x80000000` quando não há nada. O valor `-4` apareceu em imagens importadas (conferi visualmente em duas; para o resto é **palpite**). Em animações há valores positivos que parecem ser o id de outra camada (significado desconhecido).
+- A entrada com id `-1`, opacidade 0,5 e sem pasta não é uma camada de verdade.
+
+Nenhum desses arquivos tinha modo de mistura diferente do normal ou recorte visível, então esses campos, os nomes das camadas, o bloqueio de transparência e as camadas vetoriais continuam desconhecidos.

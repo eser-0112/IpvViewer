@@ -92,7 +92,7 @@ class Camada:
     """Uma linha da tabela de camadas (no fim do arquivo)."""
 
     id: int
-    visivel: bool      # palpite: nos arquivos vistos era sempre 1
+    visivel: bool      # bit 0 do byte 4 da entrada (docs/FORMATO.md, seção 13)
     opacidade: float
     pai: int           # id da pasta onde está (outro valor = nível de cima)
     pasta: bool
@@ -219,7 +219,7 @@ def _ler_registros(d: bytes):
         c = final[r[1]:r[1] + r[2]]
         ident, visivel, opacidade = struct.unpack(">iBf", c[:9])
         pai = struct.unpack(">i", c[31:35])[0]
-        camadas.append(Camada(ident, visivel != 0, min(max(opacidade, 0.0), 1.0),
+        camadas.append(Camada(ident, visivel & 1 != 0, min(max(opacidade, 0.0), 1.0),
                               pai, final[a + 3] == 3))
         a = r[3]
     # ajustes de animação (quadros por segundo, pele de cebola...)
