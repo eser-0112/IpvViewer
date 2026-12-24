@@ -456,6 +456,10 @@ Ou seja, a entrada tem `47 + N` bytes, e a pasta **não** fica numa posição fi
 
 Falta conhecer os outros modos de mistura.
 
+### Registro de imagem de camada (`0x01000500`)
+
+`f64` hora, `i32` id, `u32` (1 ou `0xff01`), `u8` 4, `u8` 0, **`u32` tamanho na posição 18**, bloco `RPNG`. O conteúdo tem `22 + tamanho` bytes, sem nada no fim. Gravar o tamanho um byte antes faz o ibisPaint falhar com "Can't read data for N byte". O leitor daqui não percebe, porque acha o bloco pela palavra `RPNG`.
+
 ### Gravação (experimental)
 
 O editor em Zig grava um `.ipv` só com o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). O histórico de desenho fica de fora. **Ainda não foi confirmado no ibisPaint** se ele abre um arquivo assim.
