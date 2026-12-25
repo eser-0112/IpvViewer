@@ -148,7 +148,7 @@ O desenho grande que analisei tinha **152 blocos `RPNG`**, mas só **7 camadas**
 - **Estados antigos**: blocos do tamanho da tela inteira que aparecem antes, no meio do histórico.
 - **Recortes**: blocos menores, que parecem ser o **histórico de desfazer** do app (pedaços de camada guardados antes de cada alteração).
 
-Na época não achei a **tabela de camadas** (nome, ordem de empilhamento, opacidade, se está escondida); ela apareceu depois, veja a seção 11. Por isso a regra "camadas atuais" é um palpite que funcionou, e **a ordem real de empilhamento ainda é desconhecida**.
+Na época não achei a **tabela de camadas** (nome, ordem de empilhamento, opacidade, se está escondida); ela apareceu depois, veja a seção 11. Por isso a regra "camadas atuais" desta seção começou como um palpite que funcionou; a ordem real de empilhamento vem dessa tabela.
 
 ### Animação
 
