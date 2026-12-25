@@ -230,7 +230,8 @@ class PaginaImagem(Adw.NavigationPage):
         extra = ""
         if isinstance(item, ipv.Bloco):
             extra = f" · conteúdo {item.tam[0]}×{item.tam[1]} em ({item.x}, {item.y})"
-        self.info.set_label(f"{w}×{h}{extra}")
+        nome = getattr(item, "nome", "")
+        self.info.set_label(f"{nome} · {w}×{h}{extra}" if nome else f"{w}×{h}{extra}")
 
     def ao_tocar(self, botao):
         if self.cronometro:
@@ -487,8 +488,10 @@ class Janela(Adw.ApplicationWindow):
         textura = Gdk.Texture.new_for_pixbuf(mini)
         quadro = Gtk.Picture(paintable=textura, can_shrink=False, content_fit=Gtk.ContentFit.CONTAIN)
         quadro.set_size_request(TAM_MINIATURA, TAM_MINIATURA)
-        rotulo = Gtk.Label(label=f"{w}×{h} · {ROTULO[item.tipo]}", css_classes=["caption", "dim-label"],
-                           ellipsize=3, margin_bottom=4)
+        nome = getattr(item, "nome", "")
+        rotulo = Gtk.Label(label=nome or f"{w}×{h} · {ROTULO[item.tipo]}", css_classes=["caption", "dim-label"],
+                           ellipsize=3, max_width_chars=18, margin_bottom=4,
+                           tooltip_text=f"{nome} · {w}×{h}" if nome else None)
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=["card"])
         caixa.append(quadro)
         caixa.append(rotulo)

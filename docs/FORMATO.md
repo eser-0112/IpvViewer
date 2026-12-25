@@ -369,14 +369,14 @@ O "começo sempre igual" da seção 3.1 é só o tipo e o tamanho do primeiro re
 
 ### 11.2 A tabela de camadas (dentro do `01000600`)
 
-Uma entrada por camada ou pasta, **de baixo pra cima**. O tipo é `03000402` (camada) ou `03000403` (pasta), com 47 bytes:
+Uma entrada por camada ou pasta, **de baixo pra cima**. O tipo é `03000402` (camada) ou `03000403` (pasta), com 47 bytes mais o nome (posições completas nas seções 14 e 15):
 
 | Posição | O que é | Estado |
 |---|---|---|
 | 0 | id | confirmado |
 | 4 | 1 byte de marcas: bit 0 = visível (veja a seção 13) | confirmado |
 | 5 | opacidade (decimal de 4 bytes) | confirmado |
-| 31 | id da pasta onde a camada está (se não for um id da tabela, está no nível de cima) | confirmado |
+| 31 + tamanho do nome | id da pasta onde a camada está (se não for um id da tabela, está no nível de cima) | confirmado |
 
 A imagem atual de uma camada é o **último** `01000500` com o id dela. Juntando o quadro 1 segundo a tabela, o resultado bate com a imagem pronta do arquivo (diferença de no máximo 1 nível de cor por canal).
 
@@ -390,7 +390,7 @@ No fim do `01000600` há um registro `01000604` com os ajustes de animação: o 
 
 Nos arquivos da seção 13, a regra acertou todos (4 animações e 16 desenhos; nenhum desenho tinha o registro). O visualizador mantém a opção "Trocar entre animação e desenho" para casos diferentes.
 
-Continuam desconhecidos: nomes das camadas, modo de mistura, recorte (clipping) e os traços.
+Nomes, recorte e mistura foram decifrados depois (seção 14). Os traços continuam desconhecidos.
 
 ---
 
@@ -417,7 +417,7 @@ Neste arquivo, as 28 imagens salvas têm datas **dentro do mesmo segundo**: fora
 
 ### 12.4 Gravar um `.ipv`
 
-**Nunca foi testado.** Cada registro repete o tamanho no fecho, então trocar a imagem de uma camada exige regravar os dois. Não se sabe se o ibisPaint confere o histórico contra as imagens. Para descobrir, ajudam arquivos mínimos feitos no app: uma camada em branco, um único risco e duas camadas.
+*Escrito antes de existir um gravador; veja as seções 14 e 15.* Cada registro repete o tamanho no fecho, então trocar a imagem de uma camada exige regravar os dois. Não se sabe se o ibisPaint confere o histórico contra as imagens. Para descobrir, ajudam arquivos mínimos feitos no app: uma camada em branco, um único risco e duas camadas.
 
 ---
 
@@ -462,4 +462,42 @@ Falta conhecer os outros modos de mistura.
 
 ### Gravação (experimental)
 
-O editor em Zig grava um `.ipv` só com o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). O histórico de desenho fica de fora. **Ainda não foi confirmado no ibisPaint** se ele abre um arquivo assim.
+O editor em Zig grava um `.ipv` só com o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). O histórico de desenho fica de fora. Depois da correção do tamanho na posição 18, arquivos gravados assim funcionaram no teste feito no ibisPaint. Arquivos **com pastas** ainda não foram testados lá.
+
+No visualizador, os quadros da animação são montados com o recorte (bit 1) e o Multiplicar (modo 2). Num desenho com uma camada de cada, a montagem com os dois fica muito mais perto da imagem pronta do arquivo do que sem eles (sobram 28 pixels diferentes, contra 589).
+
+---
+
+## 15. Entrada de pasta e o que um gravador precisa escrever
+
+### Entrada de pasta (`0x03000403`)
+
+Começa igual à de camada: id, marcas, opacidade, modo (0), `ffffffff` na 13, `80000000` na 17 e o nome. Depois do nome:
+
+| posição (`N` = tamanho do nome) | valor |
+|---|---|
+| 23 + N | `ffffffff` |
+| 27 + N | `00000200` |
+| 31 + N | id da pasta de fora (`-5` = nível de cima) |
+| 35 + N | 0 |
+| 39 + N | id de um filho (o último de cima) |
+| 43 + N | 1 |
+
+A pasta vem **depois** (acima) de tudo que está dentro dela. Pastas podem ficar dentro de pastas; numa animação, a pasta do nível de cima é o quadro.
+
+Na entrada de camada, depois do nome vêm: `ffffffff`, 0, id da pasta, 0, `80000000`, `ffffffff`.
+
+Antes da primeira entrada há dois `u32`: a quantidade de entradas e a quantidade + 1.
+
+### Bloco `RPNG`, campo a campo
+
+`"RPNG"`, `u32` 45, `u32` 0, `u8` 0 e então, todos `u32`: largura e altura da tela, largura e altura da caixa pintada, x, y (contado de baixo), largura e altura do PNG, pixels de sobra no PNG, 0, tamanho em bytes da lista de trechos. Seguem a lista (pares `u16` pula/pinta), o tamanho do PNG e o PNG.
+
+### Imagem composta
+
+Também é um `0x01000500`: `f64` hora, `ffffffff`, `u32` 0, `u8` 0, `u8` 0, `u32` tamanho e um PNG comum, opaco (sobre branco).
+
+### O que ainda é copiado de um arquivo real
+
+Sessão (`0x01000200`) e boa parte do fecho (`0x01000600`) têm campos não decifrados; o gravador parte de um modelo e troca só o que conhece (datas, tamanho, título, ids, fps, quadro selecionado).
+

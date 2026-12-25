@@ -122,6 +122,31 @@ class Testes(unittest.TestCase):
         self.assertEqual([cor(q) for q in a.quadros], [G, B])  # G fica por cima de R
         self.assertEqual(ArquivoIPV(d, animacao=False).quadros, [])
 
+    def test_nome_recorte_e_multiplicar(self):
+        def reg(tipo, c):
+            return struct.pack(">II", tipo, len(c)) + c + struct.pack(">i", -(len(c) + 8))
+
+        def linha(ident, marcas, modo, nome, pai, pasta=False):
+            c = (struct.pack(">iBfi", ident, marcas, 1.0, modo) + bytes(8) + texto(nome)
+                 + bytes(8) + struct.pack(">i", pai) + bytes(12))
+            return reg(0x03000403 if pasta else 0x03000402, c)
+
+        def imagem(ident, cor, trechos):
+            b = bloco((2, 1), (2, 1), 0, 0, trechos, png(1, 1, [[cor]]), 1, 1)
+            return reg(0x01000500, bytes(8) + struct.pack(">iIBBI", ident, 1, 4, 0, len(b)) + b)
+
+        cinza = (128, 128, 128, 255)
+        # base pinta só o pixel da esquerda; as de cima pintam só o da direita ou o da esquerda
+        tabela = (linha(0, 1, 0, "base", 9) + linha(1, 3, 0, "recorte fora", 9)
+                  + linha(2, 3, 2, "sombra", 9) + linha(9, 1, 0, "", -5, True))
+        d = (reg(0x01000100, ipv(2, 1, [])[8:37]) + reg(0x01000200, texto("ibisPaint X") + bytes(40))
+             + imagem(0, R, (0, 1, 1)) + imagem(1, G, (1, 1)) + imagem(2, cinza, (0, 1, 1))
+             + reg(0x01000600, tabela + reg(0x01000604, struct.pack(">II", 1, 12))))
+        a = ArquivoIPV(d)
+        self.assertEqual([b.nome for b in a.blocos], ["base", "recorte fora", "sombra"])
+        px = a.renderizar(a.quadros[0])[2]
+        self.assertEqual(tuple(px), (128, 0, 0, 255) + T)
+
     def test_lixo(self):
         with self.assertRaises(ErroIPV):
             ArquivoIPV(b"isto nao e um ipv" * 10)
