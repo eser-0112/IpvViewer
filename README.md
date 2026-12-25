@@ -6,7 +6,11 @@ App nativo GTK4 + libadwaita, pronto pra virar Flatpak.
 O formato foi decifrado por engenharia reversa: veja `docs/FORMATO.md`.
 **Animação:** cada pasta (ou camada solta) do nível de cima é um quadro. Abra um quadro e aperte Espaço pra reproduzir. Se o tipo for reconhecido errado, use "Trocar entre animação e desenho" no menu.
 
-**Ainda não lê:** nome das camadas, modo de mistura e recorte (clipping). Opacidade e camada oculta são lidas da tabela de camadas, mas ainda não foram testadas com um arquivo que use isso.
+**Camadas:** o nome aparece na galeria quando a camada foi renomeada. Nos quadros da animação valem opacidade, camada oculta, recorte e Multiplicar (este último visto em uma amostra só).
+
+**Ainda não lê:** os outros modos de mistura, o bloqueio de transparência e os traços.
+
+O estudo dos QR codes de pincel está em `docs/PINCEIS.md`.
 
 ## 1. Rodar direto da pasta (mais fácil, teste primeiro)
 

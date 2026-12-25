@@ -81,6 +81,7 @@ class Bloco:
     png: bytes
     tipo: str = "recorte"    # atual | antigo | recorte | vazia
     repetido: bool = False
+    nome: str = ""           # nome da camada, se o usuário renomeou
 
     @property
     def opacos(self) -> int:
@@ -92,10 +93,13 @@ class Camada:
     """Uma linha da tabela de camadas (no fim do arquivo)."""
 
     id: int
-    visivel: bool      # palpite: nos arquivos vistos era sempre 1
+    visivel: bool      # bit 0 do byte 4 da entrada (docs/FORMATO.md, seção 13)
     opacidade: float
     pai: int           # id da pasta onde está (outro valor = nível de cima)
     pasta: bool
+    nome: str = ""     # vazio = o usuário não renomeou
+    recorte: bool = False      # bit 1: só pinta onde a camada de baixo tem tinta
+    multiplicar: bool = False  # modo de mistura 2 (provável, uma amostra só)
 
 
 @dataclass
@@ -104,7 +108,7 @@ class Quadro:
 
     pos: int
     numero: int
-    partes: list  # [(Bloco, opacidade)], de baixo pra cima
+    partes: list  # [(Bloco, opacidade, recorte, multiplicar)], de baixo pra cima
     tamanho: tuple[int, int]
     tipo: str = "quadro"
     repetido: bool = False
@@ -218,9 +222,17 @@ def _ler_registros(d: bytes):
             continue
         c = final[r[1]:r[1] + r[2]]
         ident, visivel, opacidade = struct.unpack(">iBf", c[:9])
-        pai = struct.unpack(">i", c[31:35])[0]
-        camadas.append(Camada(ident, visivel != 0, min(max(opacidade, 0.0), 1.0),
-                              pai, final[a + 3] == 3))
+        # o nome vem no meio da entrada: o que está depois anda junto com ele
+        n = struct.unpack(">H", c[21:23])[0]
+        if len(c) < 47 + n:
+            a += 1
+            continue
+        nome = c[23:23 + n].decode("utf-8", "replace")
+        modo = struct.unpack(">i", c[9:13])[0]
+        pai = struct.unpack(">i", c[31 + n:35 + n])[0]
+        camadas.append(Camada(ident, visivel & 1 != 0, min(max(opacidade, 0.0), 1.0),
+                              pai, final[a + 3] == 3, nome,
+                              visivel & 2 != 0, modo == 2))
         a = r[3]
     # ajustes de animação (quadros por segundo, pele de cebola...)
     a = final.find(b"\x01\x00\x06\x04")
@@ -284,6 +296,10 @@ class ArquivoIPV:
         self.camadas, self._imagens, fps = _ler_registros(dados)
         self.fps = fps or 12
         self._classificar(soltos)
+        por_camada = self._blocos_por_camada()
+        for camada in self.camadas:
+            if camada.id in por_camada:
+                por_camada[camada.id].nome = camada.nome
         # o byte do cabeçalho sozinho erra: há animação marcada com 0, mas que
         # tem o registro de ajustes de animação no fim
         if animacao is None:
@@ -357,10 +373,11 @@ class ArquivoIPV:
         tela = (self.cabecalho.largura, self.cabecalho.altura)
         blocos = self._blocos_por_camada()
         if not blocos:  # sem tabela: cada imagem atual é um quadro
-            return [Quadro(b.pos, n, [(b, 1.0)], tela) for n, b in enumerate(
+            return [Quadro(b.pos, n, [(b, 1.0, False, False)], tela) for n, b in enumerate(
                 (b for b in self.blocos if b.tipo == "atual"), 1)]
         por_id = {c.id: c for c in self.camadas}
         quadros: dict[int, list] = {}
+        bases: dict[int, bool] = {}  # por pasta: a camada que serve de base apareceu?
         for camada in self.camadas:  # a tabela vai de baixo (1º quadro) pra cima
             if camada.id < 0:
                 continue
@@ -371,9 +388,17 @@ class ArquivoIPV:
                 visivel = visivel and topo.visivel
                 opacidade *= topo.opacidade
             partes = quadros.setdefault(topo.id, [])
-            if visivel and camada.id in blocos:
-                partes.append((blocos[camada.id], opacidade))
-        return [Quadro(min((b.pos for b, _ in partes), default=0), n, partes, tela)
+            aparece = visivel and camada.id in blocos
+            if camada.pasta:
+                continue
+            if not camada.recorte:
+                bases[camada.pai] = aparece
+            elif not bases.get(camada.pai, False):  # base escondida leva o recorte junto
+                aparece = False
+            if aparece:
+                partes.append((blocos[camada.id], opacidade, camada.recorte,
+                               camada.multiplicar))
+        return [Quadro(min((p[0].pos for p in partes), default=0), n, partes, tela)
                 for n, partes in enumerate(quadros.values(), 1)]
 
     # -- informações extras
@@ -412,14 +437,29 @@ class ArquivoIPV:
 def _montar_quadro(q: Quadro):
     w, h = q.tamanho
     saida = bytearray(w * h * 4)
-    for bloco, opacidade in q.partes:
+    base = b""  # alfa da última camada sem recorte
+    for bloco, opacidade, recorte, multiplicar in q.partes:
         px = _montar_camada(bloco, True)[2]
         forca = round(opacidade * 255)
         alfa = px[3::4]
+        if not recorte:
+            base = alfa
         # anda só onde a camada tem tinta (o resto é transparente)
         for m in re.finditer(rb"[^\x00]+", alfa):
             for i in range(m.start() * 4, m.end() * 4, 4):
                 sa = (px[i + 3] * forca + 127) // 255
+                if recorte:
+                    sa = (sa * base[i // 4] + 127) // 255
+                if multiplicar and sa and saida[i + 3]:
+                    # sobre tinta, a cor é o produto; sobre o vazio, a própria cor
+                    da = saida[i + 3]
+                    cor = bytes((px[i + k] * ((255 - da) * 255 + saida[i + k] * da) + 32512) // 65025
+                                for k in range(3))
+                    oa = sa + (da * (255 - sa) + 127) // 255
+                    for k in range(3):
+                        saida[i + k] = min(255, (cor[k] * sa + saida[i + k] * (oa - sa) + oa // 2) // oa)
+                    saida[i + 3] = oa
+                    continue
                 if sa == 255:
                     saida[i:i + 4] = px[i:i + 4]
                 elif sa:
