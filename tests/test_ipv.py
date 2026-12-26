@@ -147,6 +147,20 @@ class Testes(unittest.TestCase):
         px = a.renderizar(a.quadros[0])[2]
         self.assertEqual(tuple(px), (128, 0, 0, 255) + T)
 
+    def test_modos_de_mistura(self):
+        from ipv_viewer.ipv import MISTURAS, Quadro, _montar_quadro
+
+        def camada(v):
+            b = bloco((1, 1), (1, 1), 0, 0, (0, 1), png(1, 1, [[(v, v, v, 255)]]), 1, 1)
+            return ArquivoIPV(ipv(1, 1, [b])).blocos[0]
+
+        baixo, cima = camada(100), camada(200)
+        esperado = {0: 200, 1: 255, 2: 78, 5: 157, 9: 222, 13: 100, 17: 200}
+        for modo, valor in esperado.items():
+            q = Quadro(0, 1, [(baixo, 1.0, False, 0), (cima, 1.0, False, modo)], (1, 1))
+            self.assertEqual(tuple(_montar_quadro(q)[2]), (valor,) * 3 + (255,), modo)
+        self.assertEqual(sorted(MISTURAS), [1, 2, 5, 9, 13, 17])
+
     def test_lixo(self):
         with self.assertRaises(ErroIPV):
             ArquivoIPV(b"isto nao e um ipv" * 10)

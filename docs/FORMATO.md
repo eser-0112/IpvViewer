@@ -39,7 +39,7 @@ De forma simplificada, o arquivo é assim, de cima pra baixo:
 | Parte | O que tem | Estado |
 |---|---|---|
 | Cabeçalho | datas, tamanho do desenho, nome do app, versão, aparelho, modo (animação/desenho) | confirmado |
-| Registros da caneta | os pontos (x, y, tempo) de cada traço | só parcialmente entendido |
+| Registros da caneta | os pontos (x, y, tempo) de cada traço | traços na seção 16 |
 | Blocos de imagem (`RPNG`) | uma imagem por camada/quadro/recorte, no formato "caixa" | **confirmado** (o grosso deste documento) |
 | Final do arquivo | nome do projeto, um UUID (código único), um texto curto que parece ser o nome do autor (no teste era `eu`), e tabelas de camadas e ajustes (palpite) | só olhei por cima |
 
@@ -156,7 +156,7 @@ Na animação que analisei (480 x 640), os blocos são **os quadros**: 168 image
 
 ---
 
-## 6. Os pontos da caneta (parcialmente entendido)
+## 6. Os pontos da caneta (primeira análise; veja também a seção 16)
 
 Na animação (app 13.1.19), cada ponto de um traço é um registro de **28 bytes**:
 
@@ -365,7 +365,7 @@ O "começo sempre igual" da seção 3.1 é só o tipo e o tamanho do primeiro re
 | `01000200` | uma sessão de edição (app, versão, aparelho) |
 | `01000500` | **imagem salva de uma camada**: tempo (8), **id da camada** (4), mais 9 bytes e o bloco `RPNG` |
 | `01000600` | **fecho do projeto**: nome, tabela de camadas e ajustes |
-| `02xxxxxx`, `03xxxxxx` | traços e operações (não decifrados) |
+| `02xxxxxx`, `03xxxxxx` | traços e operações (traços na seção 16; o resto não decifrado) |
 
 ### 11.2 A tabela de camadas (dentro do `01000600`)
 
@@ -390,7 +390,7 @@ No fim do `01000600` há um registro `01000604` com os ajustes de animação: o 
 
 Nos arquivos da seção 13, a regra acertou todos (4 animações e 16 desenhos; nenhum desenho tinha o registro). O visualizador mantém a opção "Trocar entre animação e desenho" para casos diferentes.
 
-Nomes, recorte e mistura foram decifrados depois (seção 14). Os traços continuam desconhecidos.
+Nomes, recorte e mistura foram decifrados depois (seção 14), e os traços, na seção 16.
 
 ---
 
@@ -447,14 +447,26 @@ Entrada de camada (tipo `0x03000402`), posições em bytes, `N` = tamanho do nom
 | 0 | i32 | id da camada |
 | 4 | u8 | marcas: bit 0 visível, bit 1 **recorte**, bit 3 bloqueio de transparência (**provável**), bit 5 camada vetorial (texto é vetor) |
 | 5 | f32 | opacidade |
-| 9 | i32 | modo de mistura: 0 normal, 2 Multiplicar (**provável**, uma amostra só) |
+| 9 | i32 | modo de mistura (tabela abaixo) |
 | 21 | u16 | N |
 | 23 | N bytes | nome em UTF-8 (vazio se nunca foi renomeada) |
 | 31 + N | i32 | id da pasta (`-5` = nível de cima) |
 
 Ou seja, a entrada tem `47 + N` bytes, e a pasta **não** fica numa posição fixa: ler sempre na 31 quebrava em camada renomeada.
 
-Falta conhecer os outros modos de mistura.
+Modos de mistura (**confirmados** com um arquivo feito no app, uma camada por modo):
+
+| código | modo no ibisPaint |
+|---|---|
+| 0 | Normal |
+| 1 | Adicionar |
+| 2 | Multiplicar |
+| 5 | Sobrepor |
+| 9 | Tela |
+| 13 | Escurecer |
+| 17 | Clarear |
+
+Os códigos dos demais modos não foram testados.
 
 ### Registro de imagem de camada (`0x01000500`)
 
@@ -462,9 +474,9 @@ Falta conhecer os outros modos de mistura.
 
 ### Gravação (experimental)
 
-O editor em Zig grava um `.ipv` só com o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). O histórico de desenho fica de fora. Depois da correção do tamanho na posição 18, arquivos gravados assim funcionaram no teste feito no ibisPaint. Arquivos **com pastas** ainda não foram testados lá.
+O editor em Zig ([IPAINTV](https://github.com/eser-0112/IPAINTV-editor-de-arquivos-IPV-)) grava o estado final: cabeçalho, sessão, uma imagem por camada, um registro vazio de id `-1`, a imagem composta sobre branco e o bloco do fim (com a tabela). Quando há traços de pincel para contar, grava também um histórico (seção 16). Depois da correção do tamanho na posição 18, arquivos gravados assim abriram no ibisPaint, inclusive um projeto real com 16 camadas e 3 pastas.
 
-No visualizador, os quadros da animação são montados com o recorte (bit 1) e o Multiplicar (modo 2). Num desenho com uma camada de cada, a montagem com os dois fica muito mais perto da imagem pronta do arquivo do que sem eles (sobram 28 pixels diferentes, contra 589).
+No visualizador, os quadros da animação são montados com o recorte (bit 1) e os modos da tabela acima. Num desenho com uma camada de cada, a montagem com os dois fica muito mais perto da imagem pronta do arquivo do que sem eles (sobram 28 pixels diferentes, contra 589).
 
 ---
 
@@ -501,3 +513,49 @@ Também é um `0x01000500`: `f64` hora, `ffffffff`, `u32` 0, `u8` 0, `u8` 0, `u3
 
 Sessão (`0x01000200`) e boa parte do fecho (`0x01000600`) têm campos não decifrados; o gravador parte de um modelo e troca só o que conhece (datas, tamanho, título, ids, fps, quadro selecionado).
 
+---
+
+## 16. Traços e o replay (timelapse)
+
+Descoberto com arquivos mínimos (um desenho com 2 traços, reaberto depois para mais 1) e **testado no ibisPaint**: arquivos alterados de propósito e arquivos gerados do zero.
+
+### 16.1 O replay redesenha pelos traços
+
+O ibisPaint não toca um vídeo guardado: ele **refaz o desenho** a partir dos registros do histórico. Espelhar os pontos de um arquivo faz o replay desenhar espelhado; traços inventados, com outra cor e outro tamanho, são aceitos. Trocar só as imagens das camadas não muda o que o replay mostra.
+
+Um arquivo **sem** histórico abre e pode ser editado, mas o replay falha com `Need 0x03000600 chunk but not appeared`. O `03000600` é uma foto da pilha de camadas (duas listas de entradas `03000402`, mais entradas `03000603`).
+
+### 16.2 O registro do traço (`02000300`)
+
+Cabeçalho do conteúdo (40 bytes):
+
+| posição | tipo | o que é |
+|---|---|---|
+| 0 | f64 | início do traço (segundos desde 1970) |
+| 8 | f64 | fim do traço |
+| 16 | u32 | 0 |
+| 20 | u32 | 1 |
+| 24 | u32 | `00007000` ou `00007080` (diferença desconhecida) |
+| 28 | 4 bytes | cor RGBA |
+| 32 | u32 | 1 |
+| 36 | u32 | quantidade de pontos |
+
+Depois vêm os pontos, **28 bytes** cada: `02 00 03 01 00 00 00 10`, `f64` tempo, `f32` x, `f32` y (pixels da tela) e `i32` -24 (o fecho do registro).
+
+Por fim, um rabicho de 526 bytes com os ajustes do pincel. Na caneta, o **tamanho** é o `f32` logo depois de `01 01 00 02 02 00 00 01 70 00 02` + `00 00 00 00 27 22 00 00 00 01`. Na borracha o trecho começa com `00 03 00 00 00 03`, seguido do tamanho. O resto do rabicho não foi decifrado.
+
+É o mesmo ponto de 28 bytes da seção 6: o que faltava era o cabeçalho com cor e quantidade.
+
+Num projeto real havia 166 traços com outro cabeçalho (posições 16 a 27 = `00000001 00000003 00005000`), provavelmente borracha ou outra ferramenta.
+
+### 16.3 Outros tipos vistos no histórico
+
+| tipo | o que parece ser |
+|---|---|
+| `02000400` | balde |
+| `03000300` | mudança de cor |
+| `02000500`, `02000600`, `02000800` | transformações e formas (**palpite**) |
+
+### 16.4 O que o gravador do IPAINTV põe no histórico
+
+Só os traços de tinta do pincel feitos desde que o desenho foi aberto, usando um arquivo real como modelo para o que não foi decifrado. O replay no ibisPaint funcionou e o arquivo continuou editável. Balde, borracha, formas, texto e traços anteriores não aparecem no replay, e animações saem sem histórico. Cada traço guarda uma espessura só.
