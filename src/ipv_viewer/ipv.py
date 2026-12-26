@@ -88,6 +88,18 @@ class Bloco:
         return sum(self.trechos[1::2])
 
 
+# código da tabela de camadas -> como a cor de cima (s) se mistura com a de baixo (b)
+MISTURAS = {
+    1: lambda b, s: min(255, b + s),                       # Adicionar
+    2: lambda b, s: (b * s + 127) // 255,                  # Multiplicar
+    5: lambda b, s: ((2 * b * s + 127) // 255 if b < 128   # Sobrepor
+                     else 255 - (2 * (255 - b) * (255 - s) + 127) // 255),
+    9: lambda b, s: b + s - (b * s + 127) // 255,          # Tela
+    13: min,                                               # Escurecer
+    17: max,                                               # Clarear
+}
+
+
 @dataclass
 class Camada:
     """Uma linha da tabela de camadas (no fim do arquivo)."""
@@ -99,7 +111,7 @@ class Camada:
     pasta: bool
     nome: str = ""     # vazio = o usuário não renomeou
     recorte: bool = False      # bit 1: só pinta onde a camada de baixo tem tinta
-    multiplicar: bool = False  # modo de mistura 2 (provável, uma amostra só)
+    mistura: int = 0           # código do modo de mistura (veja MISTURAS)
 
 
 @dataclass
@@ -108,7 +120,7 @@ class Quadro:
 
     pos: int
     numero: int
-    partes: list  # [(Bloco, opacidade, recorte, multiplicar)], de baixo pra cima
+    partes: list  # [(Bloco, opacidade, recorte, mistura)], de baixo pra cima
     tamanho: tuple[int, int]
     tipo: str = "quadro"
     repetido: bool = False
@@ -232,7 +244,7 @@ def _ler_registros(d: bytes):
         pai = struct.unpack(">i", c[31 + n:35 + n])[0]
         camadas.append(Camada(ident, visivel & 1 != 0, min(max(opacidade, 0.0), 1.0),
                               pai, final[a + 3] == 3, nome,
-                              visivel & 2 != 0, modo == 2))
+                              visivel & 2 != 0, modo))
         a = r[3]
     # ajustes de animação (quadros por segundo, pele de cebola...)
     a = final.find(b"\x01\x00\x06\x04")
@@ -373,7 +385,7 @@ class ArquivoIPV:
         tela = (self.cabecalho.largura, self.cabecalho.altura)
         blocos = self._blocos_por_camada()
         if not blocos:  # sem tabela: cada imagem atual é um quadro
-            return [Quadro(b.pos, n, [(b, 1.0, False, False)], tela) for n, b in enumerate(
+            return [Quadro(b.pos, n, [(b, 1.0, False, 0)], tela) for n, b in enumerate(
                 (b for b in self.blocos if b.tipo == "atual"), 1)]
         por_id = {c.id: c for c in self.camadas}
         quadros: dict[int, list] = {}
@@ -397,7 +409,7 @@ class ArquivoIPV:
                 aparece = False
             if aparece:
                 partes.append((blocos[camada.id], opacidade, camada.recorte,
-                               camada.multiplicar))
+                               camada.mistura))
         return [Quadro(min((p[0].pos for p in partes), default=0), n, partes, tela)
                 for n, partes in enumerate(quadros.values(), 1)]
 
@@ -438,7 +450,8 @@ def _montar_quadro(q: Quadro):
     w, h = q.tamanho
     saida = bytearray(w * h * 4)
     base = b""  # alfa da última camada sem recorte
-    for bloco, opacidade, recorte, multiplicar in q.partes:
+    for bloco, opacidade, recorte, mistura in q.partes:
+        misturar = MISTURAS.get(mistura)
         px = _montar_camada(bloco, True)[2]
         forca = round(opacidade * 255)
         alfa = px[3::4]
@@ -450,10 +463,10 @@ def _montar_quadro(q: Quadro):
                 sa = (px[i + 3] * forca + 127) // 255
                 if recorte:
                     sa = (sa * base[i // 4] + 127) // 255
-                if multiplicar and sa and saida[i + 3]:
-                    # sobre tinta, a cor é o produto; sobre o vazio, a própria cor
+                if misturar and sa and saida[i + 3]:
+                    # sobre tinta, a cor é a mistura; sobre o vazio, a própria cor
                     da = saida[i + 3]
-                    cor = bytes((px[i + k] * ((255 - da) * 255 + saida[i + k] * da) + 32512) // 65025
+                    cor = bytes((px[i + k] * (255 - da) + misturar(saida[i + k], px[i + k]) * da + 127) // 255
                                 for k in range(3))
                     oa = sa + (da * (255 - sa) + 127) // 255
                     for k in range(3):
